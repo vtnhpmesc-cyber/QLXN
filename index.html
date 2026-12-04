@@ -62,6 +62,14 @@ table.grid td.nm{min-width:170px;font-weight:600}
 .pill{font-size:11px;background:#eef;border-radius:10px;padding:1px 7px;color:#446}
 .maptbl td,.maptbl th{padding:3px 6px;border-bottom:1px solid #eee;font-size:12.5px;text-align:left}
 #printArea{display:none}
+#vcPanel{position:fixed;right:16px;bottom:44px;width:380px;max-width:94vw;background:#fff;border:2px solid #00897b;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.25);padding:10px 12px;z-index:960;display:none}
+#vcPanel.on{display:block}
+#vcLive{min-height:26px;font-size:15px;margin:6px 0;color:#00695c;font-style:italic}
+#vcLive.rec::before{content:'● ';color:#e53935;animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.2}}
+#vcLast{font-size:13px;max-height:120px;overflow:auto}
+#vcLast div{border-top:1px dashed #e0e0e0;padding:3px 0}
+#vcBtn.on{background:#e53935!important;border-color:#e53935!important}
 #camWrap{position:fixed;inset:0;background:#0b1620;z-index:980;display:none;flex-direction:column}
 #camWrap.on{display:flex}
 .camTop{display:flex;align-items:center;gap:10px;color:#fff;padding:8px 12px;background:#102534}
@@ -170,6 +178,7 @@ nav.tabs button.lk::after{content:' 🔒'}
     <div class="t3">HỆ THỐNG QUẢN LÝ KẾT QUẢ XÉT NGHIỆM</div>
   </div>
   <div class="sp"></div>
+  <div class="lic-badge" id="diskBadge" style="display:none" onclick="DISK.ok?diskWrite():diskReconnect()">💾</div>
   <div class="lic-badge" id="syncBadge" style="display:none" onclick="$('#tabs button[data-t=cd]').click();$('#syncCard').scrollIntoView()">☁</div>
   <div class="lic-badge" id="licBadge" onclick="showLic()">Bản quyền</div>
 </div>
@@ -255,6 +264,7 @@ nav.tabs button.lk::after{content:' 🔒'}
       <input type="file" id="fNT" accept=".xlsx,.xlsm,.xls,.csv" hidden onchange="importNT(this)">
       <button class="btn p" style="background:#0a7c86;border-color:#0a7c86" onclick="pick('fPS')" title="Chỉ điền pH và Tỷ trọng (SG) từ file máy, ghép theo Barcode hoặc STT">📥 Import pH &amp; SG (Excel)</button>
       <input type="file" id="fPS" accept=".xlsx,.xlsm,.xls,.csv" hidden onchange="importPHSG(this)">
+      <button class="btn p" style="background:#00897b;border-color:#00897b" id="vcBtn" onclick="vcToggle()" title="Nhập bằng giọng nói: “số thứ tự 15”, “pH 6 phẩy 5 tỷ trọng 1025 protein vết”, “tất cả âm tính”, “tiếp”">🎤 Giọng nói</button>
       <button class="btn" onclick="ntAddAll()">＋ Đưa toàn bộ DS vào bảng</button>
       <button class="btn" onclick="ntFillNeg(true)" title="Điền vào ô ĐANG TRỐNG của mọi dòng trong bảng">Điền “Negative” + URO 0,2 – TẤT CẢ</button>
       <button class="btn" onclick="ntFillNeg(false)" title="Chỉ các dòng đã tích chọn">Điền – chỉ dòng đã chọn</button>
@@ -384,6 +394,14 @@ nav.tabs button.lk::after{content:' 🔒'}
         <button class="btn" onclick="pick('fBK')">♻ Khôi phục</button><input type="file" id="fBK" accept=".json" hidden onchange="restore(this)">
         <span class="mut" id="stoUse"></span>
       </div>
+      <h3 style="margin-top:14px">💾 Lưu dữ liệu ra ổ cứng máy tính</h3>
+      <div class="row">
+        <button class="btn p" onclick="diskNew()">💾 Chọn nơi lưu file &amp; bật tự lưu</button>
+        <button class="btn" onclick="diskOpen()">📂 Mở file dữ liệu trên ổ cứng</button>
+        <button class="btn" onclick="diskReconnect()">🔗 Kết nối lại</button>
+        <button class="btn r" onclick="diskOff()">Tắt</button>
+      </div>
+      <div id="diskMsg" class="mut" style="margin-top:6px"></div>
     </div>
   </div>
   <div class="card" id="syncCard">
@@ -475,9 +493,36 @@ nav.tabs button.lk::after{content:' 🔒'}
   <div id="camMsg">Đưa mã vạch vào khung…</div>
   <div id="camLog"></div>
 </div>
+<div id="vcPanel"><div class="row" style="justify-content:space-between"><b>🎤 Nhập bằng giọng nói</b><span><button class="btn sm" onclick="vcHelp()">?</button> <button class="btn sm r" onclick="vcStop()">■ Dừng</button></span></div>
+  <div id="vcCur" class="mut">Chưa chọn BN – nói “số thứ tự 15” / “mã 2600…” / “tìm Nguyễn Văn An”</div>
+  <div id="vcLive"></div><div id="vcLast"></div></div>
 <div id="printArea"></div>
 
 <script>
+/* Khởi động: nạp dữ liệu từ IndexedDB (lưu trên ổ cứng, dung lượng lớn) rồi mới chạy app */
+window.__MEM={};window.__IDB=null;
+(function(){
+  const PFX='XNLAB_';
+  function run(){const s=document.createElement('script');s.textContent=document.getElementById('mainjs').textContent;document.body.appendChild(s)}
+  function fromLS(){try{for(const k in localStorage)if(k.startsWith(PFX)&&k!=='XNLAB_KEY')__MEM[k]=localStorage.getItem(k)}catch(e){}}
+  if(!window.indexedDB){fromLS();return run()}
+  let done=false;const fin=()=>{if(!done){done=true;run()}};setTimeout(()=>{if(!done){fromLS();fin()}},4000);
+  try{const rq=indexedDB.open('XNLAB_DB',1);
+    rq.onupgradeneeded=()=>rq.result.createObjectStore('kv');
+    rq.onerror=()=>{fromLS();fin()};
+    rq.onsuccess=()=>{const db=rq.result;window.__IDB=db;const tx=db.transaction('kv','readonly'),st=tx.objectStore('kv'),cur=st.openCursor();
+      cur.onsuccess=e=>{const c=e.target.result;if(c){if(typeof c.value==='string')__MEM[c.key]=c.value;c.continue()}};
+      tx.oncomplete=()=>{ // chuyển dữ liệu cũ từ localStorage sang IndexedDB rồi giải phóng localStorage
+        try{const mv=[];for(const k in localStorage)if(k.startsWith(PFX)&&k!=='XNLAB_KEY'&&!(k in __MEM))mv.push(k);
+          if(mv.length){const t2=db.transaction('kv','readwrite');mv.forEach(k=>{__MEM[k]=localStorage.getItem(k);t2.objectStore('kv').put(__MEM[k],k)});
+            t2.oncomplete=()=>{mv.forEach(k=>localStorage.removeItem(k))}}}catch(e){}
+        try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+        fin()};
+      tx.onerror=()=>{fromLS();fin()}}}
+  catch(e){fromLS();fin()}
+})();
+</script>
+<script type="text/plain" id="mainjs">
 'use strict';
 /* =================================================================
    QUẢN LÝ KẾT QUẢ XÉT NGHIỆM
@@ -551,8 +596,14 @@ function activate(){const k=$('#licKey').value.trim().toUpperCase();const r=chec
 
 /* ---------- STORAGE ---------- */
 const PFX='XNLAB_';
-function loadK(k,d){try{const v=localStorage.getItem(PFX+k);return v?JSON.parse(v):d}catch(e){return d}}
-function saveK(k,v){try{localStorage.setItem(PFX+k,JSON.stringify(v));if(typeof syncTouch==='function')syncTouch(k);return true}catch(e){toast('⚠ Bộ nhớ trình duyệt đầy – hãy sao lưu và xóa bớt dữ liệu cũ',6000);return false}}
+function loadK(k,d){try{const v=__MEM[PFX+k];return v?JSON.parse(v):d}catch(e){return d}}
+let idbErrShown=false;
+function idbPut(key,str){
+  if(__IDB){try{const tx=__IDB.transaction('kv','readwrite');tx.objectStore('kv').put(str,key);
+      tx.onerror=tx.onabort=()=>{if(!idbErrShown){idbErrShown=true;toast('⚠ Không ghi được dữ liệu vào ổ cứng (ổ đầy?) – hãy sao lưu ra file',8000)}}}catch(e){}return}
+  try{localStorage.setItem(key,str)}catch(e){toast('⚠ Bộ nhớ trình duyệt đầy – hãy bật “Lưu dữ liệu ra ổ cứng” trong Cài đặt',8000)}}
+function saveK(k,v){try{const str=JSON.stringify(v);__MEM[PFX+k]=str;idbPut(PFX+k,str);
+    if(typeof syncTouch==='function')syncTouch(k);if(typeof diskTouch==='function')diskTouch(k);return true}catch(e){toast('⚠ Lỗi lưu dữ liệu: '+e.message,6000);return false}}
 const DEF_S={company:'CÔNG TY CỔ PHẦN DỊCH VỤ Y TẾ HÀ NỘI',clinic:'PHÒNG KHÁM ĐA KHOA HẢI PHÒNG',
   address:'Địa chỉ: 33 Kỳ Đồng, phường Hồng Bàng, Thành phố Hải Phòng',tel:'Tel: 0225.3530 838 | Web: phongkham33kydong.com',
   fb:'FB: VÌ SỨC KHỎE CỦA BẠN - Phòng khám đa khoa Hải Phòng 33 Kỳ Đồng',place:'Hải Phòng',
@@ -733,7 +784,7 @@ function ntScanGo(v){if(denied('nt'))return;const sc=$('#ntScan');const raw=Stri
   if(!L.length){const o=ACTIVE&&PAT.find(x=>normBC(x.barcode)===normBC(raw));toast(o?'<b style="color:#ffcc80">⚠ '+esc(o.name)+' ('+esc(raw)+') thuộc đoàn khác: '+esc((doanOf(o)||{name:'chưa gán đoàn'}).name)+'</b> – đổi đoàn đang làm ở thanh trên':'<b style="color:#ff8a80">✖ Không tìm thấy “'+esc(raw)+'”</b> trong '+(ACTIVE?'đoàn đang chọn':'danh sách')+' (barcode / STT / họ tên)',6000);sc.select();sc.focus();return}
   if(L.length>1){sugShow(L,'Có '+L.length+' BN trùng – chọn 1 người (↑ ↓ rồi Enter)');sc.focus();return}
   ntAddP(L[0],raw)}
-function ntAddP(p,raw){const sc=$('#ntScan');
+function ntAddP(p,raw){const sc=$('#ntScan');if(VC.on)setTimeout(()=>vcSetCur(uidOf(p)),0);
   const uid=uidOf(p);let isNew=false;if(!ntRec(uid)){NT.push(ntNew(uid));saveK('nt',NT);isNew=true}
   $('#ntQ').value='';$('#ntOnlyAbn').checked=false;const idx=ntList().findIndex(r=>r.uid===uid);ntPage=Math.max(0,Math.floor(idx/PG));renderNT(uid);
   toast((isNew?'✔ Đã thêm: ':'↺ Đã có trong bảng: ')+'<b>STT '+esc(p.stt)+' · '+esc(p.name||'(chưa có tên)')+'</b> – '+esc(p.barcode||''),2500);
@@ -1084,7 +1135,9 @@ window.addEventListener('afterprint',()=>{$('#printArea').innerHTML=''});
 /* ---------- SETTINGS ---------- */
 function applyBrand(){$('#tbLogo').src=S.logo||DEFAULT_LOGO;$('#cdLogo').src=S.logo||DEFAULT_LOGO;$('#tbCo').textContent=S.company;$('#tbCl').textContent=S.clinic;
   const so=S.signers.map(s=>'<option value="'+s.id+'">'+esc(s.name+' – '+s.title)+'</option>').join('');$('#ntSigner').innerHTML=so;$('#hhSigner').innerHTML=so;$('#ntSigner').value=S.signerNT;$('#hhSigner').value=S.signerHH;
-  try{let n=0;for(const k in localStorage)if(k.startsWith(PFX))n+=(localStorage[k]||'').length;$('#stoUse').textContent='Dung lượng đang dùng ≈ '+(n*2/1048576).toFixed(2)+' MB'}catch(e){}}
+  try{let n=0;for(const k in __MEM)n+=(__MEM[k]||'').length;const used=(n*2/1048576).toFixed(2);
+    const fin=q=>$('#stoUse').textContent='Dữ liệu ≈ '+used+' MB'+(__IDB?' · lưu trong ổ cứng (IndexedDB)'+(q?' · còn trống ≈ '+q+' GB':''):' · localStorage (giới hạn ~5 MB)');
+    fin('');if(navigator.storage&&navigator.storage.estimate)navigator.storage.estimate().then(e=>fin(((e.quota-e.usage)/1073741824).toFixed(1))).catch(()=>{})}catch(e){}}
 function bindSettings(){$$('[data-s]').forEach(el=>{const k=el.dataset.s;if(el.type==='checkbox')el.checked=!!S[k];else el.value=S[k]==null?'':S[k];
   el.onchange=()=>{S[k]=el.type==='checkbox'?el.checked:el.value;saveS()}});$('#defWork').value=S.defaultWork||''}
 function loadImg(file,maxW,whiteToAlpha){return new Promise((res,rej)=>{const fr=new FileReader();fr.onload=e=>{const im=new Image();im.onload=()=>{const sc=Math.min(1,maxW/im.width);const c=document.createElement('canvas');c.width=Math.round(im.width*sc);c.height=Math.round(im.height*sc);const x=c.getContext('2d');x.drawImage(im,0,0,c.width,c.height);
@@ -1103,9 +1156,40 @@ async function sgImg(i,inp){const f=inp.files[0];if(!f)return;S.signers[i].img=a
 function sgAdd(){S.signers.push({id:'s'+Date.now(),name:'',title:'Cử nhân xét nghiệm',img:''});saveS();renderSG()}
 function sgDel(i){if(S.signers.length<2){alert('Cần ít nhất 1 người ký');return}if(confirm('Xóa người ký?')){S.signers.splice(i,1);saveS();renderSG()}}
 function backup(){dl('SAOLUU_XETNGHIEM_'+todayISO()+'.json',JSON.stringify({v:1,settings:S,patients:PAT,nt:NT,hh:HH,hhcols:HHCOLS,catalog:CAT,doan:DOAN,log:LOG}))}
+function backupData(){return{v:1,app:'XNLAB',at:new Date().toISOString(),settings:S,patients:PAT,nt:NT,hh:HH,hhcols:HHCOLS,catalog:CAT,doan:DOAN,log:LOG}}
+function applyBackup(d){S=Object.assign({},DEF_S,d.settings||{});PAT=d.patients||[];NT=d.nt||[];HH=d.hh||{};HHCOLS=d.hhcols||[];CAT=d.catalog||CAT;LOG=d.log||[];DOAN=d.doan||DOAN;saveK('doan',DOAN);
+  saveS();savePAT();saveK('nt',NT);saveK('hh',HH);saveK('hhcols',HHCOLS);saveK('catalog',CAT);saveK('log',LOG);bindSettings();renderSG();refreshAll()}
 function restore(inp){const f=inp.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);if(!confirm('Khôi phục sẽ GHI ĐÈ dữ liệu hiện tại. Tiếp tục?'))return;
-  S=Object.assign({},DEF_S,d.settings||{});PAT=d.patients||[];NT=d.nt||[];HH=d.hh||{};HHCOLS=d.hhcols||[];CAT=d.catalog||CAT;LOG=d.log||[];DOAN=d.doan||DOAN;saveK('doan',DOAN);
-  saveS();savePAT();saveK('nt',NT);saveK('hh',HH);saveK('hhcols',HHCOLS);saveK('catalog',CAT);saveK('log',LOG);bindSettings();renderSG();refreshAll();toast('✔ Đã khôi phục')}catch(e){alert('File sao lưu không hợp lệ')}})}
+  applyBackup(d);toast('✔ Đã khôi phục')}catch(e){alert('File sao lưu không hợp lệ')}})}
+/* ---------- LƯU TỰ ĐỘNG RA FILE TRÊN Ổ CỨNG (File System Access – Chrome/Edge máy tính) ---------- */
+let DISK={h:null,ok:false,timer:null,last:0,busy:false,again:false};
+const DISK_KEYS={patients:1,nt:1,hh:1,hhcols:1,catalog:1,doan:1,settings:1,log:1};
+function diskSupported(){return !!window.showSaveFilePicker}
+function idbGet(key){return new Promise(r=>{if(!__IDB)return r(null);try{const q=__IDB.transaction('kv','readonly').objectStore('kv').get(key);q.onsuccess=()=>r(q.result||null);q.onerror=()=>r(null)}catch(e){r(null)}})}
+function idbSetRaw(key,val){try{__IDB&&__IDB.transaction('kv','readwrite').objectStore('kv').put(val,key)}catch(e){}}
+function diskTouch(k){if(!DISK.h||!DISK.ok||!DISK_KEYS[k])return;clearTimeout(DISK.timer);DISK.timer=setTimeout(diskWrite,2500)}
+async function diskWrite(){if(!DISK.h||!DISK.ok)return;if(DISK.busy){DISK.again=true;return}DISK.busy=true;
+  try{const w=await DISK.h.createWritable();await w.write(JSON.stringify(backupData()));await w.close();DISK.last=Date.now();diskUI()}
+  catch(e){DISK.ok=false;diskUI('✖ Không ghi được file: '+e.message)}
+  finally{DISK.busy=false;if(DISK.again){DISK.again=false;setTimeout(diskWrite,500)}}}
+async function diskPerm(h,ask){try{const o={mode:'readwrite'};if(await h.queryPermission(o)==='granted')return true;if(ask)return(await h.requestPermission(o))==='granted'}catch(e){}return false}
+async function diskNew(){if(!diskSupported())return alert('Trình duyệt này chưa hỗ trợ ghi file trực tiếp.\nHãy dùng Chrome hoặc Edge trên máy tính (hoặc dùng nút “Sao lưu toàn bộ (JSON)”).');
+  try{const h=await showSaveFilePicker({suggestedName:'DULIEU_XETNGHIEM_'+(S.clinic||'PK').replace(/[^\wÀ-ỹ]+/g,'_')+'.json',types:[{description:'Dữ liệu xét nghiệm (JSON)',accept:{'application/json':['.json']}}]});
+    DISK.h=h;DISK.ok=true;idbSetRaw('XNLAB__diskHandle',h);await diskWrite();toast('💾 Đã bật lưu tự động ra ổ cứng: <b>'+esc(h.name)+'</b>',5000)}catch(e){if(e.name!=='AbortError')alert(e.message)}}
+async function diskOpen(){if(!window.showOpenFilePicker)return alert('Trình duyệt chưa hỗ trợ – dùng nút ♻ Khôi phục.');
+  try{const [h]=await showOpenFilePicker({types:[{description:'Dữ liệu xét nghiệm (JSON)',accept:{'application/json':['.json']}}]});
+    const t=await (await h.getFile()).text();const d=JSON.parse(t);
+    if(!confirm('Mở file “'+h.name+'” và GHI ĐÈ dữ liệu đang có trên máy?\n(File có '+((d.patients||[]).length)+' BN · '+((d.nt||[]).length)+' KQ nước tiểu)'))return;
+    applyBackup(d);if(await diskPerm(h,true)){DISK.h=h;DISK.ok=true;idbSetRaw('XNLAB__diskHandle',h)}diskUI();toast('✔ Đã mở dữ liệu từ ổ cứng – từ giờ tự lưu vào file này')}catch(e){if(e.name!=='AbortError')alert('Không mở được file: '+e.message)}}
+async function diskReconnect(){if(!DISK.h)return diskNew();if(await diskPerm(DISK.h,true)){DISK.ok=true;await diskWrite();toast('💾 Đã kết nối lại file '+esc(DISK.h.name))}else diskUI('Chưa được cấp quyền ghi file')}
+function diskOff(){if(!confirm('Tắt lưu tự động ra file? (File cũ trên ổ cứng vẫn giữ nguyên)'))return;DISK={h:null,ok:false,timer:null,last:0,busy:false,again:false};try{__IDB&&__IDB.transaction('kv','readwrite').objectStore('kv').delete('XNLAB__diskHandle')}catch(e){}diskUI()}
+function diskUI(err){const b=$('#diskBadge'),m=$('#diskMsg');if(!b)return;
+  if(DISK.h&&DISK.ok){b.style.display='';b.className='lic-badge';b.textContent='💾 Ổ cứng '+(DISK.last?new Date(DISK.last).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}):'');b.title='Đang tự lưu vào file '+DISK.h.name;
+    m.innerHTML='✔ Đang tự lưu vào file <b>'+esc(DISK.h.name)+'</b>'+(DISK.last?' – lần ghi gần nhất '+new Date(DISK.last).toLocaleString('vi-VN'):'')}
+  else if(DISK.h){b.style.display='';b.className='lic-badge bad';b.textContent='💾 Bấm để kết nối file dữ liệu';b.title='Trình duyệt cần bạn cho phép ghi lại vào file '+DISK.h.name;
+    m.innerHTML='<span style="color:var(--warn)">⚠ '+(err?esc(err)+' – ':'')+'Cần cấp lại quyền ghi file <b>'+esc(DISK.h.name)+'</b>: bấm “Kết nối lại”.</span>'}
+  else{b.style.display='none';m.innerHTML=diskSupported()?'Chưa bật. Dữ liệu vẫn được lưu an toàn trong ổ cứng (IndexedDB của trình duyệt). Bật thêm để có 1 file JSON thật trên ổ cứng, luôn cập nhật.':'Trình duyệt này không hỗ trợ ghi file trực tiếp (cần Chrome/Edge máy tính) – dữ liệu vẫn lưu trong IndexedDB; nên “Sao lưu toàn bộ (JSON)” định kỳ.'}}
+async function diskInit(){const h=await idbGet('XNLAB__diskHandle');if(h&&h.queryPermission){DISK.h=h;DISK.ok=await diskPerm(h,false)}diskUI()}
 
 /* ---------- TRA CỨU ---------- */
 function renderXT(){const q=nrm($('#xtQ').value);const L=LOG.filter(l=>!q||nrm(l.code+l.uid+l.name).includes(q)).slice(0,300);
@@ -1470,13 +1554,89 @@ function btPrint(){const L=btList();if(!L.length){alert('Chưa có dữ liệu b
   const html='<div class="page" style="font-size:10pt">'+hdrHTML({stt:''},'')+'<h1>DANH SÁCH BẤT THƯỜNG '+(+$('#btShow').value===3?'ĐẶC BIỆT':'')+'</h1><div class="pi"><span>Nguồn: <b>'+esc(BT.src)+'</b> · '+L.length+' giá trị · ngày '+new Date().toLocaleDateString('vi-VN')+'</span></div><table class="res dense"><tr><th>TT</th><th>Mức</th><th>STT</th><th>Barcode</th><th>Họ tên</th><th>GT</th><th>Chỉ số</th><th>Kết quả</th><th>Tham chiếu</th></tr>'+rows+'</table></div>';
   const pa=$('#printArea');pa.innerHTML=html.replace('<div class="stt">STT: </div>','');setTimeout(()=>window.print(),150)}
 
+/* ---------- NHẬP BẰNG GIỌNG NÓI (Web Speech API – Chrome/Edge/Safari, tiếng Việt) ---------- */
+const VC={rec:null,on:false,cur:''};
+const VC_FIELDS=[ // [mã, các cách gọi]
+ ['PH',['pê hát','pe hát','pi ếch','p h','ph','độ ph','pê hắt','pha']],
+ ['SG',['tỷ trọng','tỉ trọng','ti trọng','tý trọng','s g','sg','ét gờ']],
+ ['GLU',['glucose','glu cô','gờ lu','đường niệu','đường','glu']],
+ ['PRO',['protein','prô tê in','pro tê in','đạm','pro']],
+ ['BLO',['hồng cầu','máu','blo','blood']],
+ ['LEU',['bạch cầu','leu','lơ']],
+ ['NIT',['nitrit','nitrite','ni trít','nit']],
+ ['KET',['xeton','xê tôn','ceton','cetonic','thể ceton','ketone','kê tôn','ket']],
+ ['BIL',['bilirubin','bi li ru bin','bili','bil']],
+ ['URO',['urobilinogen','u rô','uro','u ro']],
+ ['HER',['heroin','hê rô in','ma túy','morphin']]];
+const VC_DIG={'không':'0','một':'1','mốt':'1','hai':'2','ba':'3','bốn':'4','tư':'4','năm':'5','lăm':'5','nhăm':'5','sáu':'6','bảy':'7','bẩy':'7','tám':'8','chín':'9','linh':'0','lẻ':'0'};
+function vcNum(t){ // “mười lăm”→15 · “hai mươi ba”→23 · “sáu phẩy năm”→6,5 · “một không hai lăm”→1025 · “15”→15
+  t=String(t).toLowerCase().trim();const parts=t.split(/\s*(?:phẩy|phảy|chấm|,)\s*/);
+  const conv=(s,sem)=>{const ws=s.split(/\s+/).filter(Boolean);
+    if(sem&&/mười|mươi|trăm|nghìn|ngàn/.test(s)){let total=0,cur=0;
+      ws.forEach(w=>{if(w==='trăm'){total+=(cur||1)*100;cur=0}else if(w==='nghìn'||w==='ngàn'){total=(total+cur||1)*1000;cur=0}else if(w==='mười')cur=cur*0+10;else if(w==='mươi')cur=(cur||1)*10;
+        else if(w==='linh'||w==='lẻ'){}else{const d=VC_DIG[w]!==undefined?+VC_DIG[w]:(/^\d+$/.test(w)?+w:null);if(d!=null)cur=(cur>=10&&cur%10===0)?cur+d:cur*10+d}});
+      return String(total+cur)}
+    return ws.map(w=>VC_DIG[w]!==undefined?VC_DIG[w]:w).filter(w=>/^\d+$/.test(w)).join('')};
+  return parts.length>1?conv(parts[0],true)+','+conv(parts.slice(1).join(' '),false):conv(parts[0],true)}
+function vcVal(k,t){t=t.trim().toLowerCase();if(!t)return null;
+  if(/âm tính|bình thường|negative|không có/.test(t))return k==='HER'?'ÂM TÍNH':(k==='URO'?'0,2':(k==='PH'||k==='SG'?null:'Negative'));
+  if(/dương tính|positive/.test(t))return k==='HER'?'DƯƠNG TÍNH':(k==='NIT'?'Positive**':'Positive**');
+  if(/vết|trace/.test(t))return 'Trace**';if(/(^|\s)ít(\s|$)|small|nhẹ/.test(t))return 'Small**';
+  if(/vừa|trung bình|moderate/.test(t))return 'Moderate**';if(/nhiều|large|nặng/.test(t))return 'Large**';
+  const n=vcNum(t).match(/\d+(?:,\d+)?/);if(!n)return null;let v=fmtNT(k,n[0]);
+  if(['GLU','PRO','KET'].includes(k)&&!/,/.test(v))v=v+'**';return v}
+function vcSetCur(uid){VC.cur=uid;const p=PIDX[uid]||{};$('#vcCur').innerHTML=uid?'Đang nhập cho: <b>STT '+esc(p.stt)+' · '+esc(p.name||'')+'</b> <span class="mut">'+esc(uid)+'</span>':'Chưa chọn BN'}
+function vcLog(t,ok){$('#vcLast').insertAdjacentHTML('afterbegin','<div style="color:'+(ok?'#1b5e20':'#b71c1c')+'">'+t+'</div>')}
+function vcHandle(raw){let t=' '+raw.toLowerCase().replace(/[!?;]/g,' ').replace(/\.(\s|$)/g,' ').replace(/\s+/g,' ')+' ';
+  // 1) chọn BN
+  let m=t.match(/(?:số thứ tự|stt|thứ tự|số)\s+([^\s].*?)\s*(?=$| (?:pê|pi|ph|tỷ|tỉ|ti|glu|đường|pro|đạm|hồng|máu|bạch|nit|xe|ke|bi|u rô|uro|tất cả|hê|ma túy))/);
+  let picked=false;let mb=t.match(/(?:mã|barcode|mã vạch|mã kcb)\s+([\d\s]+)/),mf=t.match(/(?:tìm|tên|bệnh nhân)\s+(.+?)\s*$/);
+  if(mb){const code=vcNum(mb[1]).replace(/[^\d]/g,'');const L=scanFind(code);if(L.length===1){CAM.noFocus=true;ntAddP(L[0],code);CAM.noFocus=false;vcSetCur(uidOf(L[0]));picked=true;vcLog('✔ Chọn '+esc(L[0].name),1)}else vcLog('✖ Không thấy mã '+esc(code));t=t.replace(mb[0],' ')}
+  else if(m){const n=vcNum(m[1]).replace(/[^\d]/g,'');const L=n?scanFind(n):[];if(L.length===1){CAM.noFocus=true;ntAddP(L[0],n);CAM.noFocus=false;vcSetCur(uidOf(L[0]));picked=true;vcLog('✔ STT '+esc(n)+' · '+esc(L[0].name),1)}else vcLog('✖ Không thấy STT “'+esc(m[1])+'”');t=t.replace(m[0],' ')}
+  else if(mf&&!VC_FIELDS.some(([k,al])=>al.some(a=>mf[1].includes(a)))){const L=scanFind(mf[1]);if(L.length===1){CAM.noFocus=true;ntAddP(L[0],mf[1]);CAM.noFocus=false;vcSetCur(uidOf(L[0]));vcLog('✔ '+esc(L[0].name),1)}
+    else if(L.length>1){sugShow(L,'Giọng nói: “'+esc(mf[1])+'” trùng '+L.length+' BN – chọn 1 người');vcLog('⚠ “'+esc(mf[1])+'” trùng '+L.length+' người – chọn trên màn hình')}else vcLog('✖ Không thấy “'+esc(mf[1])+'”');return}
+  // 2) lệnh
+  if(/ (tiếp|xong|người tiếp theo|kế tiếp) /.test(t)){vcSetCur('');vcLog('→ Sẵn sàng BN tiếp theo',1);return}
+  if(/ (dừng|tắt mic|ngừng) /.test(t)&&t.trim().split(' ').length<=3){vcStop();return}
+  if(!VC.cur){if(/\S/.test(t.replace(/\s/g,''))&&VC_FIELDS.some(([k,al])=>al.some(a=>t.includes(' '+a+' '))))vcLog('⚠ Chưa chọn BN – nói “số thứ tự …” trước');return}
+  const r=ntRec(VC.cur);if(!r)return;const changed=[];
+  const allNeg=/ (tất cả|toàn bộ|còn lại) (âm tính|bình thường)|bình thường hết|âm tính hết/.test(t);t=t.replace(/ (tất cả|toàn bộ|còn lại) (âm tính|bình thường)|bình thường hết|âm tính hết/g,' ');
+  // 3) tách “tên chỉ số + giá trị”
+  const hits=[];VC_FIELDS.forEach(([k,al])=>{al.forEach(a=>{let i=-1;const pat=' '+a+' ';while((i=t.indexOf(pat,i+1))>=0)hits.push({k,i,len:pat.length})})});
+  hits.sort((a,b)=>a.i-b.i||b.len-a.len);const seg=[];hits.forEach(h=>{const last=seg[seg.length-1];if(last&&h.i<last.i+last.len)return;seg.push(h)});
+  seg.forEach((h,j)=>{const end=j+1<seg.length?seg[j+1].i:t.length;const val=vcVal(h.k,t.slice(h.i+h.len,end));if(val!=null){r[h.k]=val;changed.push(h.k+'='+val)}});
+  if(allNeg){const f0=[];NTF.forEach(f=>{if(f.ref==='Negative'&&!r[f.k]){r[f.k]='Negative';f0.push(f.k)}});if(!r.URO){r.URO='0,2';f0.push('URO')}if(f0.length)changed.push('Negative: '+f0.join(','))}
+  if(changed.length){saveK('nt',NT);renderNT(VC.cur);vcLog('✔ '+esc(changed.join(' · ')),1);beep(true)}
+  else if(raw.trim()&&!picked)vcLog('… chưa hiểu: “'+esc(raw)+'”')}
+function vcStart(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){alert('Trình duyệt chưa hỗ trợ nhận giọng nói. Hãy dùng Chrome / Edge (máy tính, Android) hoặc Safari (iPhone).');return}
+  if(denied('nt'))return;
+  const rec=new SR();rec.lang='vi-VN';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=1;
+  rec.onresult=e=>{let fin='',inter='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)fin+=x[0].transcript;else inter+=x[0].transcript}
+    $('#vcLive').textContent=inter||fin;if(fin)vcHandle(fin)};
+  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){vcLog('✖ Chưa được cấp quyền micro (cần mở qua https/Netlify hoặc file trên máy tính)');VC.on=false}
+    else if(e.error==='network')vcLog('✖ Nhận giọng nói cần Internet');};
+  rec.onend=()=>{if(VC.on){try{rec.start()}catch(e){}}else{$('#vcLive').classList.remove('rec');$('#vcBtn').classList.remove('on')}};
+  VC.rec=rec;VC.on=true;try{rec.start()}catch(e){}
+  $('#vcPanel').classList.add('on');$('#vcLive').classList.add('rec');$('#vcLive').textContent='Đang nghe…';$('#vcBtn').classList.add('on');
+  // BN đang chọn = dòng vừa quét/đang tô vàng
+  const hl=$('#ntGrid tr.hl');if(hl&&!VC.cur)vcSetCur(hl.dataset.u)}
+function vcStop(){VC.on=false;try{VC.rec&&VC.rec.stop()}catch(e){}$('#vcPanel').classList.remove('on');$('#vcBtn').classList.remove('on')}
+function vcToggle(){VC.on?vcStop():vcStart()}
+function vcHelp(){openModal('<h3 style="margin-top:0;color:var(--pri)">🎤 Cách nói</h3><table class="maptbl"><tr><th>Bạn nói</th><th>App làm</th></tr>'+
+  [['“số thứ tự mười lăm” / “STT 15”','Chọn BN STT 15 (thêm vào bảng)'],['“mã 2600241005”','Chọn BN theo barcode'],['“tìm Nguyễn Văn An”','Tìm theo tên'],
+   ['“pH sáu phẩy năm”','PH = 6,5'],['“tỷ trọng một không hai lăm” / “tỷ trọng 25”','SG = 1,025'],['“protein vết”, “hồng cầu ít”, “bạch cầu vừa”, “đường nhiều”','Trace / Small / Moderate / Large'],
+   ['“nitrit dương tính”, “heroin âm tính”','Positive / ÂM TÍNH'],['“tất cả âm tính”','Điền Negative các ô trống + URO 0,2'],
+   ['“số thứ tự 15 pH 6 tỷ trọng 1020 tất cả âm tính”','Nói gộp 1 câu cũng được'],['“tiếp”','Bỏ chọn, sang người kế'],['“dừng”','Tắt micro']].map(x=>'<tr><td><b>'+x[0]+'</b></td><td>'+x[1]+'</td></tr>').join('')+
+  '</table><p class="mut">Cần Internet (nhận dạng tiếng Việt của Google/Apple). Nói rõ, từng cụm. Ô bị đổi sẽ được tô lại ngay trên bảng.</p><div class="row" style="justify-content:flex-end"><button class="btn p" onclick="closeModal()">Đã hiểu</button></div>')}
+
 /* ---------- INIT ---------- */
 function refreshAll(){reindex();renderDoanBar();renderDK();renderDS();renderNT();renderHH();renderDM();renderXT();applyBrand()}
 $$('#tabs button').forEach(b=>b.onclick=()=>{if(b.dataset.t==='dk'){renderDK();if(!$('#dkName').value)dkForm()}$$('#tabs button').forEach(x=>x.classList.toggle('on',x===b));$$('.tab').forEach(t=>t.classList.toggle('on',t.id==='t-'+b.dataset.t));if(b.dataset.t==='nt')setTimeout(()=>$('#ntScan').focus(),50);if(b.dataset.t==='xt')renderXT()});
 $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()});
 $('#ntSigner').onchange=e=>{S.signerNT=e.target.value;saveK('settings',S)};$('#hhSigner').onchange=e=>{S.signerHH=e.target.value;saveK('settings',S)};
 $('#ntDate').value=todayISO();$('#hhDate').value=todayISO();
-MID=machineId();refreshLic();bindSettings();renderSG();refreshAll();syncInitUI();if(syncOn()){syncBadge('ok','');setTimeout(()=>doSync(false),1500)}
+MID=machineId();refreshLic();bindSettings();renderSG();refreshAll();syncInitUI();diskInit();if(syncOn()){syncBadge('ok','');setTimeout(()=>doSync(false),1500)}
 if(!LIC.ok)showLic();
 </script>
 </body>
