@@ -250,6 +250,8 @@ nav.tabs button.lk::after{content:' 🔒'}
       <div style="position:relative"><input type="text" class="scan" id="ntScan" autocomplete="off" placeholder="Quét Barcode · gõ STT hoặc Họ tên → Enter" onkeydown="scanKey(event)" oninput="scanSug()" onblur="setTimeout(sugHide,200)"><div id="ntSug" class="sug"></div></div>
       <button class="btn p" onclick="pick('fNT')">📥 Import KQ nước tiểu (Excel)</button>
       <button class="btn p" style="background:#6a1b9a;border-color:#6a1b9a" onclick="camOpen()" title="Quét mã vạch bằng camera điện thoại / webcam – giữ camera để quét liên tục">📷 Quét bằng camera</button>
+      <button class="btn p" style="background:#8e24aa;border-color:#8e24aa" onclick="pick('fPhotoC')" title="Chụp ảnh mã vạch bằng camera điện thoại (hoặc chọn ảnh) rồi đọc mã">📸 Chụp ảnh mã vạch</button>
+      <input type="file" id="fPhotoC" accept="image/*" capture="environment" hidden onchange="photoPick(this)"><input type="file" id="fPhotoG" accept="image/*" hidden onchange="photoPick(this)">
       <input type="file" id="fNT" accept=".xlsx,.xlsm,.xls,.csv" hidden onchange="importNT(this)">
       <button class="btn p" style="background:#0a7c86;border-color:#0a7c86" onclick="pick('fPS')" title="Chỉ điền pH và Tỷ trọng (SG) từ file máy, ghép theo Barcode hoặc STT">📥 Import pH &amp; SG (Excel)</button>
       <input type="file" id="fPS" accept=".xlsx,.xlsm,.xls,.csv" hidden onchange="importPHSG(this)">
@@ -462,6 +464,9 @@ nav.tabs button.lk::after{content:' 🔒'}
   <div class="camView"><video id="camVid" playsinline muted autoplay></video><div class="camBox"><i></i></div><div id="camFlash"></div></div>
   <div class="camCtl">
     <button class="btn sm" id="camTorch" onclick="camTorch()" style="display:none">🔦 Đèn</button>
+    <button class="btn sm" style="background:#ffd54f;font-weight:700" onclick="camSnap()">⏺ Chụp &amp; đọc</button>
+    <button class="btn sm" onclick="pick('fPhotoC')">📸 Chụp ảnh</button>
+    <button class="btn sm" onclick="pick('fPhotoG')">🖼 Ảnh có sẵn</button>
     <button class="btn sm" onclick="camSwitch()">🔄 Đổi camera</button>
     <label id="camZoomL" style="display:none;color:#fff;font-size:13px">Zoom <input type="range" id="camZoom" oninput="camSetZoom(this.value)"></label>
     <label style="color:#fff;font-size:13px"><input type="checkbox" id="camCont" checked> Quét liên tục</label>
@@ -732,7 +737,7 @@ function ntAddP(p,raw){const sc=$('#ntScan');
   const uid=uidOf(p);let isNew=false;if(!ntRec(uid)){NT.push(ntNew(uid));saveK('nt',NT);isNew=true}
   $('#ntQ').value='';$('#ntOnlyAbn').checked=false;const idx=ntList().findIndex(r=>r.uid===uid);ntPage=Math.max(0,Math.floor(idx/PG));renderNT(uid);
   toast((isNew?'✔ Đã thêm: ':'↺ Đã có trong bảng: ')+'<b>STT '+esc(p.stt)+' · '+esc(p.name||'(chưa có tên)')+'</b> – '+esc(p.barcode||''),2500);
-  sc.value='';sugHide();if(!CAM.on)sc.focus();
+  sc.value='';sugHide();if(!CAM.on&&!CAM.noFocus)sc.focus();
   return isNew;
 }
 function ntList(){const q=$('#ntQ').value,oa=$('#ntOnlyAbn').checked;
@@ -1231,6 +1236,74 @@ function dkExport(id){if(!window.XLSX){alert('Chưa tải được thư viện E
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['STT','BARCODE','HỌ TÊN','GT','NĂM SINH'].concat(codes,['ĐÃ IN'])].concat(P2.filter(p=>HH[uidOf(p)]).map(p=>{const o=HH[uidOf(p)];return[p.stt,p.barcode,p.name,p.sex,yearOf(p.dob)].concat(codes.map(c=>o[c]||''),[p.inHH||''])}))),'HH-SH-VS');
   XLSX.writeFile(wb,'DOAN_'+d.name.replace(/[\\/:*?"<>|]/g,'_')+'.xlsx')}
 
+/* ---- Bộ giải mã mã vạch nội bộ (Code 128 + EAN-13/UPC-A), chạy offline ---- */
+const BCD=(function(){
+  const C=['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232'].map(s=>s.split('').map(Number));
+  const STOP=[2,3,3,1,1,1,2];
+  const EL=['3211','2221','2122','1411','1132','1231','1114','1312','1213','3112'].map(s=>s.split('').map(Number));
+  const FIRST={LLLLLL:0,LLGLGG:1,LLGGLG:2,LLGGGL:3,LGLLGG:4,LGGLLG:5,LGGGLL:6,LGLGLG:7,LGLGGL:8,LGGLGL:9};
+  // so khớp chống nhòe mực: dùng khoảng cách cạnh-cạnh (tổng 2 phần tử liền kề) + một phần sai số độ rộng thô
+  function match(runs,i,n,pat,mods){let t=0;for(let k=0;k<n;k++)t+=runs[i+k];if(!t)return 99;const m=t/mods;let e=0,r=0;
+    for(let k=0;k<n-1;k++)e+=Math.abs((runs[i+k]+runs[i+k+1])/m-(pat[k]+pat[k+1]));
+    for(let k=0;k<n;k++)r+=Math.abs(runs[i+k]/m-pat[k]);return e+0.25*r}
+  function best(runs,i){let bi=-1,be=9;for(let c=0;c<106;c++){const e=match(runs,i,6,C[c],11);if(e<be){be=e;bi=c}}return[bi,be]}
+  function c128(runs){
+    for(let i=0;i+6*3+7<=runs.length;i+=2){
+      const [s,se]=best(runs,i);if(s<103||se>2.2)continue;
+      // vùng trắng trước mã (quiet zone)
+      if(i>0){let t=0;for(let k=0;k<6;k++)t+=runs[i+k];if(runs[i-1]<t/11*3)continue}
+      const codes=[s];let j=i+6,ok=false;
+      while(j+6<=runs.length){
+        if(j+7<=runs.length&&match(runs,j,7,STOP,13)<2.4){ok=true;break}
+        const [c,e]=best(runs,j);if(c<0||e>2.6)break;codes.push(c);j+=6}
+      if(!ok||codes.length<3)continue;
+      const chk=codes.pop();let sum=codes[0];for(let k=1;k<codes.length;k++)sum+=codes[k]*k;if(sum%103!==chk)continue;
+      let set=codes[0]===103?'A':codes[0]===104?'B':'C',out='';
+      for(let k=1;k<codes.length;k++){const c=codes[k];
+        if(set==='C'){if(c<100)out+=String(c).padStart(2,'0');else if(c===100)set='B';else if(c===101)set='A';}
+        else{if(c===99){set='C';continue}if(c===100&&set==='A'){set='B';continue}if(c===101&&set==='B'){set='A';continue}if(c>=96)continue;
+          out+=set==='B'?String.fromCharCode(c+32):(c<64?String.fromCharCode(c+32):String.fromCharCode(c-64))}}
+      if(out)return out}
+    return''}
+  function digit(runs,i,right){const r=[runs[i],runs[i+1],runs[i+2],runs[i+3]];let bd=-1,be=9,bp='L';
+    for(let d=0;d<10;d++){let e=match(r,0,4,EL[d],7);if(e<be){be=e;bd=d;bp='L'}if(!right){const g=EL[d].slice().reverse();e=match(r,0,4,g,7);if(e<be){be=e;bd=d;bp='G'}}}
+    return be<2.0?[bd,bp]:null}
+  function ean(runs){
+    for(let i=0;i+59<=runs.length;i+=2){
+      const m=(runs[i]+runs[i+1]+runs[i+2])/3;if(match(runs,i,3,[1,1,1],3)>1.2)continue;
+      if(i>0&&runs[i-1]<m*3)continue;
+      let d=[],par='',ok=true,p=i+3;
+      for(let k=0;k<6;k++){const r=digit(runs,p,false);if(!r){ok=false;break}d.push(r[0]);par+=r[1];p+=4}
+      if(!ok||!(par in FIRST))continue;
+      if(match(runs,p,5,[1,1,1,1,1],5)>1.8){continue}p+=5;
+      for(let k=0;k<6;k++){const r=digit(runs,p,true);if(!r){ok=false;break}d.push(r[0]);p+=4}
+      if(!ok)continue;if(p+3>runs.length||match(runs,p,3,[1,1,1],3)>1.2)continue;{const mm=(runs[p]+runs[p+1]+runs[p+2])/3;if(p+3<runs.length&&runs[p+3]<mm*3)continue}
+      const all=[FIRST[par]].concat(d);
+      let s=0;for(let k=0;k<12;k++)s+=all[k]*(k%2?3:1);if((10-s%10)%10!==all[12])continue;
+      return all.join('')}
+    return''}
+  function runsOf(row,thr){const out=[];let x=0,n=row.length;while(x<n&&row[x]>=thr[x])x++;let cur=1,len=0;
+    for(;x<n;x++){const dark=row[x]<thr[x]?1:0;if(dark===cur)len++;else{out.push(len);cur=dark;len=1}}if(len)out.push(len);return out}
+  function decodeRow(row){const n=row.length;let mn=255,mx=0;for(let x=0;x<n;x++){if(row[x]<mn)mn=row[x];if(row[x]>mx)mx=row[x]}if(mx-mn<35)return'';
+    const g=new Float32Array(n).fill((mn+mx)/2);
+    const W=Math.max(9,Math.round(n/30)),loc=new Float32Array(n);let acc=0;const pre=new Float32Array(n+1);for(let x=0;x<n;x++){pre[x+1]=pre[x]+row[x]}
+    for(let x=0;x<n;x++){const a=Math.max(0,x-W),b=Math.min(n,x+W);loc[x]=(pre[b]-pre[a])/(b-a)-2}
+    for(const thr of [g,loc]){for(const rev of [false,true]){const r=rev?Array.from(row).reverse():row,t=rev?Array.from(thr).reverse():thr;
+      const runs=runsOf(r,t);if(runs.length<20)continue;const a=c128(runs);if(a)return a;const b=ean(runs);if(b)return b}}
+    return''}
+  // gray: Uint8Array w*h ; thorough: quét nhiều dòng hơn + xoay 90°
+  function decodeGray(gray,w,h,thorough){
+    const tries=thorough?60:18;
+    const scan=(G,W,H)=>{const votes={};for(let k=0;k<tries;k++){const y=Math.floor(H*(.5+((k%2?1:-1)*Math.ceil(k/2))/(tries+2)));if(y<0||y>=H)continue;
+        const row=G.subarray(y*W,(y+1)*W);const v=decodeRow(row);if(v){votes[v]=(votes[v]||0)+1;if(votes[v]>=2)return v}}
+      return''};
+    let r=scan(gray,w,h);if(r)return r;
+    if(thorough){const t=new Uint8Array(w*h);for(let y=0;y<h;y++)for(let x=0;x<w;x++)t[x*h+y]=gray[y*w+x];r=scan(t,h,w);if(r)return r}
+    return''}
+  function grayOf(ctx,w,h){const d=ctx.getImageData(0,0,w,h).data,g=new Uint8Array(w*h);for(let i=0,j=0;j<g.length;i+=4,j++)g[j]=(d[i]*77+d[i+1]*150+d[i+2]*29)>>8;return g}
+  return{decodeGray,grayOf,decodeRow};
+})();
+
 /* ---------- QUÉT MÃ VẠCH BẰNG CAMERA ---------- */
 const CAM={on:false,stream:null,track:null,det:null,zx:null,facing:'environment',last:{},count:0,busy:false,timer:0,frame:0};
 const ZX_URL='https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
@@ -1253,10 +1326,8 @@ async function camStart(){camStop(true);
   // Bộ giải mã: BarcodeDetector gốc (Android/Chrome – rất nhanh) → dự phòng ZXing (iPhone/Firefox)
   CAM.det=null;
   if('BarcodeDetector' in window){try{const sup=await BarcodeDetector.getSupportedFormats();const want=['code_128','code_39','code_93','codabar','ean_13','ean_8','itf','upc_a','upc_e','qr_code','data_matrix','pdf417'].filter(f=>sup.includes(f));if(want.includes('code_128'))CAM.det=new BarcodeDetector({formats:want})}catch(e){}}
-  if(!CAM.det){if(!window.ZXing){camMsg('Đang tải bộ giải mã…','');await loadScript(ZX_URL)}
-    const H=new Map();H.set(ZXing.DecodeHintType.TRY_HARDER,true);H.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.CODE_128,ZXing.BarcodeFormat.CODE_39,ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.ITF,ZXing.BarcodeFormat.CODABAR,ZXing.BarcodeFormat.QR_CODE]);
-    CAM.zx=new ZXing.MultiFormatReader();CAM.zx.setHints(H)}
-  $('#camEng').textContent=CAM.det?'Bộ giải mã: gốc của máy (siêu nhanh)':'Bộ giải mã: ZXing';
+  if(!CAM.det)zxPrepare();
+  $('#camEng').textContent='Bộ giải mã: '+(CAM.det?'gốc của máy + ':'')+'nội bộ (offline)'+(CAM.det?'':' + ZXing');
   camMsg('Đưa mã vạch vào khung xanh – giữ cách 10–20 cm','');camLoop()}
 function camStop(keepOpen){clearTimeout(CAM.timer);if(CAM.stream){CAM.stream.getTracks().forEach(t=>t.stop());CAM.stream=null}if(!keepOpen){CAM.on=false;$('#camWrap').classList.remove('on')}}
 function camClose(){camStop(false);renderNT();toast('📷 Đã đóng camera – quét được '+CAM.count+' mã')}
@@ -1264,22 +1335,52 @@ async function camSwitch(){CAM.facing=CAM.facing==='environment'?'user':'environ
 let torchOn=false;function camTorch(){if(!CAM.track)return;torchOn=!torchOn;CAM.track.applyConstraints({advanced:[{torch:torchOn}]}).catch(()=>{})}
 function camSetZoom(z){if(CAM.track)CAM.track.applyConstraints({advanced:[{zoom:+z}]}).catch(()=>{})}
 const camCv=document.createElement('canvas'),camCx=camCv.getContext('2d',{willReadFrequently:true});
+function zxPrepare(){if(CAM.zx)return;const mk=()=>{try{const H=new Map();H.set(ZXing.DecodeHintType.TRY_HARDER,true);
+    H.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.CODE_128,ZXing.BarcodeFormat.CODE_39,ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.EAN_8,ZXing.BarcodeFormat.UPC_A,ZXing.BarcodeFormat.ITF,ZXing.BarcodeFormat.CODABAR,ZXing.BarcodeFormat.QR_CODE]);
+    CAM.zx=new ZXing.MultiFormatReader();CAM.zx.setHints(H)}catch(e){}};
+  if(window.ZXing)mk();else loadScript(ZX_URL).then(mk).catch(()=>{})}
+function zxDecode(ctx,w,h){if(!CAM.zx)return'';try{const g=BCD.grayOf(ctx,w,h);const lum=new ZXing.RGBLuminanceSource(new Uint8ClampedArray(g.buffer),w,h);
+    return CAM.zx.decodeWithState(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(lum))).getText()}catch(e){return''}finally{try{CAM.zx.reset()}catch(e){}}}
+// Giải mã 1 canvas: gốc của máy → bộ nội bộ → ZXing. thorough = dùng cho ảnh chụp (quét nhiều dòng + xoay 90°)
+async function decodeCanvas(cv,ctx,thorough){
+  if(CAM.det){try{const r=await CAM.det.detect(cv);if(r&&r.length)return r[0].rawValue}catch(e){}}
+  const w=cv.width,h=cv.height;let code=BCD.decodeGray(BCD.grayOf(ctx,w,h),w,h,thorough);if(code)return code;
+  if(CAM.zx&&(thorough||CAM.frame%2===0)){code=zxDecode(ctx,w,h);if(code)return code}
+  return''}
 async function camLoop(){if(!CAM.on||!CAM.stream)return;const v=$('#camVid');
   if(v.readyState>=2&&!CAM.busy){CAM.busy=true;CAM.frame++;
     try{const W=v.videoWidth,H=v.videoHeight;
-      // vùng quét giữa khung (nhanh, độ phân giải đầy đủ); cứ 4 khung thì quét toàn ảnh 1 lần
-      const full=CAM.frame%4===0;const sx=full?0:Math.round(W*.06),sy=full?0:Math.round(H*.25),sw=full?W:Math.round(W*.88),sh=full?H:Math.round(H*.5);
-      camCv.width=sw;camCv.height=sh;camCx.drawImage(v,sx,sy,sw,sh,0,0,sw,sh);let code='';
-      if(CAM.det){const r=await CAM.det.detect(camCv);if(r&&r.length)code=r[0].rawValue}
-      else if(CAM.zx){const img=camCx.getImageData(0,0,sw,sh);const lum=new ZXing.RGBLuminanceSource(img.data,sw,sh);
-        try{code=CAM.zx.decodeWithState(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(lum))).getText()}catch(e){}}
+      // vùng giữa khung (theo khung xanh); cứ 6 khung thì quét toàn ảnh kỹ (kể cả mã dọc)
+      const full=CAM.frame%6===0;const sx=full?0:Math.round(W*.04),sy=full?0:Math.round(H*.22),sw=full?W:Math.round(W*.92),sh=full?H:Math.round(H*.56);
+      const sc=Math.min(1,(full?1100:1400)/sw);camCv.width=Math.round(sw*sc);camCv.height=Math.round(sh*sc);camCx.drawImage(v,sx,sy,sw,sh,0,0,camCv.width,camCv.height);
+      const code=await decodeCanvas(camCv,camCx,full);
       if(code)camGot(String(code).trim());
     }catch(e){}
     CAM.busy=false}
-  CAM.timer=setTimeout(camLoop,CAM.det?40:90)}
+  CAM.timer=setTimeout(camLoop,40)}
+/* ---- Chế độ chụp ảnh ---- */
+async function imgToCanvas(src,maxW){const im=new Image();im.src=src;await im.decode();const sc=Math.min(1,maxW/Math.max(im.width,im.height));
+  const cv=document.createElement('canvas');cv.width=Math.round(im.width*sc);cv.height=Math.round(im.height*sc);const cx=cv.getContext('2d',{willReadFrequently:true});cx.drawImage(im,0,0,cv.width,cv.height);return[cv,cx]}
+async function decodeStill(src){ // thử nhiều cỡ ảnh cho chắc
+  if(!CAM.det&&'BarcodeDetector' in window){try{CAM.det=new BarcodeDetector()}catch(e){}}
+  if(!CAM.zx)zxPrepare();
+  for(const mw of [1600,1100,2400,750]){const [cv,cx]=await imgToCanvas(src,mw);const c=await decodeCanvas(cv,cx,true);if(c)return c}
+  return''}
+async function photoPick(inp){const f=inp.files[0];if(!f)return;if(denied('nt'))return;const url=URL.createObjectURL(f);
+  const inModal=CAM.on;if(inModal)camMsg('⏳ Đang đọc ảnh…','');else toast('⏳ Đang đọc mã vạch trong ảnh…',8000);
+  CAM.noFocus=true;try{const code=await decodeStill(url);
+    if(code){CAM.last[code]=0;camGot(code,true)}
+    else{beep(false);const m='✖ Không đọc được mã vạch trong ảnh – chụp gần hơn, mã vạch nằm ngang, đủ sáng, không lóa';if(inModal)camMsg(m,'err');else toast('<b style="color:#ff8a80">'+m+'</b>',6000)}}
+  catch(e){alert('Lỗi đọc ảnh: '+e.message)}finally{CAM.noFocus=false;URL.revokeObjectURL(url)}}
+async function camSnap(){ // chụp khung hình độ phân giải cao từ camera đang mở
+  if(!CAM.track)return;camMsg('⏳ Đang chụp & đọc…','');let src=null;
+  try{if(window.ImageCapture){const ic=new ImageCapture(CAM.track);const blob=await ic.takePhoto();src=URL.createObjectURL(blob)}}catch(e){}
+  if(!src){const v=$('#camVid'),c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);src=c.toDataURL('image/jpeg',.95)}
+  const code=await decodeStill(src);if(code){CAM.last[code]=0;camGot(code,true)}else{beep(false);camMsg('✖ Chưa đọc được – đưa gần hơn / bật đèn rồi chụp lại','err')}
+  if(src.startsWith('blob:'))URL.revokeObjectURL(src)}
 function camMsg(t,cls){const m=$('#camMsg');m.innerHTML=t;m.className=cls||''}
 function camFlash(c){const f=$('#camFlash');f.style.background=c;f.style.opacity=.45;setTimeout(()=>f.style.opacity=0,220)}
-function camGot(code){const now=Date.now();if(CAM.last[code]&&now-CAM.last[code]<3000)return;CAM.last[code]=now; // chống quét trùng 3 giây
+function camGot(code,force){const now=Date.now();if(CAM.last[code]&&now-CAM.last[code]<3000)return;CAM.last[code]=now; // chống quét trùng 3 giây
   const L=scanFind(code);let html,cls,ok=false;
   if(L.length===1){const p=L[0];const isNew=ntAddP(p,code);ok=true;CAM.count++;cls=isNew?'ok':'warn';
     html=(isNew?'✔ ':'↺ Đã có: ')+'STT '+esc(p.stt)+' · '+esc(p.name||'(chưa có tên)')+' <span style="font-weight:400">· '+esc(code)+'</span>'}
@@ -1288,7 +1389,8 @@ function camGot(code){const now=Date.now();if(CAM.last[code]&&now-CAM.last[code]
   beep(ok);camFlash(ok?(cls==='ok'?'#00e676':'#ffab00'):'#ff1744');camMsg(html,cls);
   $('#camLog').insertAdjacentHTML('afterbegin','<div class="'+(ok?'':'lv3')+'">'+new Date().toLocaleTimeString('vi-VN')+' – '+html+'</div>');
   $('#camCount').textContent='Đã quét: '+CAM.count;
-  if(!$('#camCont').checked){setTimeout(()=>camClose(),700)}}
+  if(!CAM.on)toast(html,4000);
+  if(CAM.on&&!$('#camCont').checked){setTimeout(()=>camClose(),700)}}
 
 /* ---------- KIỂM TRA BẤT THƯỜNG ĐẶC BIỆT ---------- */
 let BT={src:'',rows:[],nRead:0,tests:[]};
