@@ -262,14 +262,14 @@ nav.tabs button.lk::after{content:' 🔒'}
       <button class="btn p" style="background:#8e24aa;border-color:#8e24aa" onclick="pick('fPhotoC')" title="Chụp ảnh mã vạch bằng camera điện thoại (hoặc chọn ảnh) rồi đọc mã">📸 Chụp ảnh mã vạch</button>
       <input type="file" id="fPhotoC" accept="image/*" capture="environment" hidden onchange="photoPick(this)"><input type="file" id="fPhotoG" accept="image/*" hidden onchange="photoPick(this)">
       <input type="file" id="fNT" accept=".xlsx,.xlsm,.xls,.csv" hidden onchange="importNT(this)">
-      <button class="btn p" style="background:#0a7c86;border-color:#0a7c86" onclick="pick('fPS')" title="Chỉ điền pH và Tỷ trọng (SG) từ file máy, ghép theo Barcode hoặc STT">📥 Import pH &amp; SG (Excel)</button>
+      <button class="btn p" style="background:#0a7c86;border-color:#0a7c86" onclick="guard('IMPORT pH &amp; SG',()=>pick('fPS'))" title="🔒 Chỉ điền pH và Tỷ trọng (SG) từ file máy, ghép theo Barcode hoặc STT">📥 Import pH &amp; SG (Excel)</button>
       <input type="file" id="fPS" accept=".xlsx,.xlsm,.xls,.csv" hidden onchange="importPHSG(this)">
       <button class="btn p" style="background:#00897b;border-color:#00897b" id="vcBtn" onclick="vcToggle()" title="Nhập bằng giọng nói: “số thứ tự 15”, “pH 6 phẩy 5 tỷ trọng 1025 protein vết”, “tất cả âm tính”, “tiếp”">🎤 Giọng nói</button>
-      <button class="btn" onclick="ntAddAll()">＋ Đưa toàn bộ DS vào bảng</button>
-      <button class="btn" onclick="ntFillNeg(true)" title="Điền vào ô ĐANG TRỐNG của mọi dòng trong bảng">Điền “Negative” + URO 0,2 – TẤT CẢ</button>
-      <button class="btn" onclick="ntFillNeg(false)" title="Chỉ các dòng đã tích chọn">Điền – chỉ dòng đã chọn</button>
+      <button class="btn" onclick="guard('ĐƯA TOÀN BỘ DS VÀO BẢNG',ntAddAll)" title="🔒 Cần mật khẩu thao tác">🔒 ＋ Đưa toàn bộ DS vào bảng</button>
+      <button class="btn" onclick="guard('ĐIỀN NEGATIVE + URO – TẤT CẢ',()=>ntFillNeg(true))" title="🔒 Điền vào ô ĐANG TRỐNG của mọi dòng trong bảng">🔒 Điền “Negative” + URO 0,2 – TẤT CẢ</button>
+      <button class="btn" onclick="guard('ĐIỀN NEGATIVE + URO – DÒNG ĐÃ CHỌN',()=>ntFillNeg(false))" title="🔒 Chỉ các dòng đã tích chọn">🔒 Điền – chỉ dòng đã chọn</button>
       <button class="btn" onclick="exportNT()">📤 Xuất Excel KQ</button>
-      <button class="btn r" onclick="ntClear()">Xóa bảng KQ</button>
+      <button class="btn r" onclick="guard('XÓA BẢNG KẾT QUẢ',ntClear)" title="🔒 Cần mật khẩu thao tác">🔒 Xóa bảng KQ</button>
     </div>
     <div class="row" style="margin-top:9px">
       <label class="f">Ngày trả KQ<input type="date" id="ntDate"></label>
@@ -387,6 +387,15 @@ nav.tabs button.lk::after{content:' 🔒'}
         <label class="f">Đơn vị ghi trên khung ký số<input type="text" data-s="esignOrg" style="width:260px"></label>
       </div>
       <p class="mut">Khung chữ ký số in: người ký, chức danh, thời điểm ký và <b>mã xác thực</b> (SHA-256 của toàn bộ nội dung phiếu). Tra lại mã ở tab “Tra cứu mã xác thực” để đối chiếu phiếu thật/giả. Nếu cần chữ ký số pháp lý bằng USB Token/HSM (VNPT-CA, Viettel-CA…): in ra PDF (“Lưu dưới dạng PDF”) rồi ký file PDF bằng phần mềm của nhà cung cấp chứng thư số.</p>
+      <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+      <h3>🔒 Mật khẩu thao tác</h3>
+      <p class="mut" style="margin-top:0">Hỏi mật khẩu trước khi: <b>Đưa toàn bộ DS vào bảng · Import pH &amp; SG · Điền “Negative” + URO · Xóa bảng KQ</b>.</p>
+      <div class="row">
+        <button class="btn" onclick="pwChange()">🔑 Đặt / đổi mật khẩu</button>
+        <label class="f">Không hỏi lại trong<select id="pwKeep" onchange="S.pwKeep=+this.value;saveS()"><option value="0">Luôn hỏi mỗi lần</option><option value="5">5 phút</option><option value="15">15 phút</option><option value="60">1 giờ</option></select></label>
+        <button class="btn sm" onclick="PWU=0;toast('🔒 Đã khóa lại')">Khóa lại ngay</button>
+        <span class="mut" id="pwStat"></span>
+      </div>
       <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
       <h3>Sao lưu dữ liệu</h3>
       <div class="row">
@@ -1630,13 +1639,47 @@ function vcHelp(){openModal('<h3 style="margin-top:0;color:var(--pri)">🎤 Các
    ['“số thứ tự 15 pH 6 tỷ trọng 1020 tất cả âm tính”','Nói gộp 1 câu cũng được'],['“tiếp”','Bỏ chọn, sang người kế'],['“dừng”','Tắt micro']].map(x=>'<tr><td><b>'+x[0]+'</b></td><td>'+x[1]+'</td></tr>').join('')+
   '</table><p class="mut">Cần Internet (nhận dạng tiếng Việt của Google/Apple). Nói rõ, từng cụm. Ô bị đổi sẽ được tô lại ngay trên bảng.</p><div class="row" style="justify-content:flex-end"><button class="btn p" onclick="closeModal()">Đã hiểu</button></div>')}
 
+/* ---------- MẬT KHẨU THAO TÁC ---------- */
+let PWU=0; // hạn mở khóa (ms)
+function pwHash(x){return sha256('XNLAB-PW|'+x)}
+function pwUI(){const e=$('#pwStat');if(e)e.textContent=S.pwHash?'Đã đặt mật khẩu':'Chưa đặt – lần đầu bấm thao tác sẽ được yêu cầu tạo mật khẩu';const k=$('#pwKeep');if(k)k.value=String(S.pwKeep||0)}
+function pwDialog(title,fields,note){return new Promise(res=>{
+  openModal('<h3 style="margin-top:0;color:var(--pri)">🔒 '+title+'</h3>'+(note?'<p class="mut" style="margin-top:0">'+note+'</p>':'')+
+    fields.map((f,i)=>'<label class="f" style="margin-bottom:8px">'+f+'<input type="password" id="pwF'+i+'" autocomplete="off" style="font-size:16px;padding:8px"></label>').join('')+
+    '<div id="pwErr" style="color:var(--red);min-height:18px;font-size:13px"></div><div class="row" style="justify-content:space-between"><a href="#" class="mut" id="pwForgot" style="font-size:12px">Quên mật khẩu?</a><span><button class="btn" id="pwNo">Hủy</button> <button class="btn p" id="pwOk">Xác nhận</button></span></div>');
+  $('#modalBox').style.maxWidth='420px';const ok=()=>{const v=fields.map((f,i)=>$('#pwF'+i).value);res({v,err:m=>{$('#pwErr').textContent=m;$('#pwF0').select()},close:closeModal})};
+  $('#pwOk').onclick=ok;$('#pwNo').onclick=()=>{closeModal();res(null)};
+  fields.forEach((f,i)=>$('#pwF'+i).onkeydown=e=>{if(e.key==='Enter'){if(i<fields.length-1)$('#pwF'+(i+1)).focus();else ok()}if(e.key==='Escape'){closeModal();res(null)}});
+  $('#pwForgot').onclick=e=>{e.preventDefault();closeModal();pwReset().then(()=>res(null))};
+  setTimeout(()=>$('#pwF0').focus(),50)})}
+async function pwCreate(){for(;;){const r=await pwDialog('Tạo mật khẩu thao tác',['Mật khẩu mới (ít nhất 4 ký tự)','Nhập lại mật khẩu'],'Chưa có mật khẩu. Tạo mật khẩu để bảo vệ các thao tác hàng loạt / xóa dữ liệu.');
+    if(!r)return false;const [a,b]=r.v;if(a.length<4){r.err('Mật khẩu quá ngắn');await new Promise(z=>setTimeout(z,1200));continue}if(a!==b){r.err('Hai lần nhập không khớp');await new Promise(z=>setTimeout(z,1200));continue}
+    r.close();S.pwHash=pwHash(a);saveS();pwUI();toast('🔑 Đã tạo mật khẩu thao tác');return true}}
+async function pwAsk(what){
+  if(!S.pwHash)return pwCreate();
+  if(PWU&&Date.now()<PWU)return true;
+  let tries=0;
+  return new Promise(async res=>{const once=async()=>{const r=await pwDialog('Nhập mật khẩu để: '+what,['Mật khẩu thao tác']);if(!r)return res(false);
+      if(pwHash(r.v[0])===S.pwHash){r.close();if(S.pwKeep)PWU=Date.now()+S.pwKeep*60000;res(true)}
+      else{tries++;r.err('✖ Sai mật khẩu'+(tries>=3?' – nếu quên, bấm “Quên mật khẩu?”':''));setTimeout(()=>{r.close();once()},1100)}};once()})}
+async function guard(what,fn){if(await pwAsk(what))fn()}
+async function pwChange(){if(S.pwHash){const r=await pwDialog('Đổi mật khẩu thao tác',['Mật khẩu hiện tại','Mật khẩu mới (ít nhất 4 ký tự)','Nhập lại mật khẩu mới']);if(!r)return;
+    const [o,a,b]=r.v;if(pwHash(o)!==S.pwHash){r.err('✖ Mật khẩu hiện tại không đúng');return}if(a.length<4){r.err('Mật khẩu mới quá ngắn');return}if(a!==b){r.err('Hai lần nhập không khớp');return}
+    r.close();S.pwHash=pwHash(a);PWU=0;saveS();pwUI();toast('🔑 Đã đổi mật khẩu')}
+  else pwCreate()}
+async function pwReset(){ // quên mật khẩu: xác nhận bằng KEY bản quyền đang dùng trên máy
+  const k=(localStorage.getItem('XNLAB_KEY')||'').trim().toUpperCase();
+  const r=await pwDialog('Đặt lại mật khẩu',['Nhập KEY bản quyền của máy này'],'Để đặt lại mật khẩu, nhập đúng key bản quyền đã kích hoạt (liên hệ tác giả Vũ Thiên Ngoạn – 0968834366 nếu không có).');if(!r)return;
+  if(!k||r.v[0].trim().toUpperCase()!==k){r.err('✖ Key không đúng');setTimeout(r.close,1500);return}
+  r.close();S.pwHash='';PWU=0;saveS();pwUI();await pwCreate()}
+
 /* ---------- INIT ---------- */
 function refreshAll(){reindex();renderDoanBar();renderDK();renderDS();renderNT();renderHH();renderDM();renderXT();applyBrand()}
 $$('#tabs button').forEach(b=>b.onclick=()=>{if(b.dataset.t==='dk'){renderDK();if(!$('#dkName').value)dkForm()}$$('#tabs button').forEach(x=>x.classList.toggle('on',x===b));$$('.tab').forEach(t=>t.classList.toggle('on',t.id==='t-'+b.dataset.t));if(b.dataset.t==='nt')setTimeout(()=>$('#ntScan').focus(),50);if(b.dataset.t==='xt')renderXT()});
 $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()});
 $('#ntSigner').onchange=e=>{S.signerNT=e.target.value;saveK('settings',S)};$('#hhSigner').onchange=e=>{S.signerHH=e.target.value;saveK('settings',S)};
 $('#ntDate').value=todayISO();$('#hhDate').value=todayISO();
-MID=machineId();refreshLic();bindSettings();renderSG();refreshAll();syncInitUI();diskInit();if(syncOn()){syncBadge('ok','');setTimeout(()=>doSync(false),1500)}
+MID=machineId();refreshLic();bindSettings();renderSG();refreshAll();syncInitUI();diskInit();pwUI();if(syncOn()){syncBadge('ok','');setTimeout(()=>doSync(false),1500)}
 if(!LIC.ok)showLic();
 </script>
 </body>
